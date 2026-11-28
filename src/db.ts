@@ -1,5 +1,4 @@
 import Database from 'better-sqlite3';
-import fs from 'node:fs';
 import path from 'node:path';
 import { DB_PATH, env } from './env';
 import { ensureDir, hashPassword, nowSec, randomToken } from './utils';

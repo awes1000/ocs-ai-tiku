@@ -5,7 +5,6 @@ import {
   normalizeTitle,
   splitAnswer,
   splitLetters,
-  splitOptions,
   textsFromLetters,
 } from './similarity';
 import type { QuestionType } from './similarity';

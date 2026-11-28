@@ -209,7 +209,7 @@ function fuzzyCandidates(type: string, limit = 3000): QuestionRow[] {
     .all(type, limit) as QuestionRow[];
 }
 
-function toResolved(type: QuestionType, parsed: ParsedLlmAnswer): ResolvedAnswer {
+function toResolved(parsed: ParsedLlmAnswer): ResolvedAnswer {
   return { text: parsed.answer, letter: parsed.letter };
 }
 
@@ -482,7 +482,7 @@ export async function resolve(input: ResolveInput): Promise<ResolveOutput> {
 
   try {
     const ai = await askLlm(effectiveType, aiTitle, aiOptions, configs, images);
-    let resolved = toResolved(effectiveType, ai.parsed);
+    const resolved = toResolved(ai.parsed);
     const results = formatResults(title, effectiveType, resolved, { ai: true });
     if (!results.length) {
       return {
@@ -553,7 +553,7 @@ export async function resolveWithAiOnly(input: ResolveInput): Promise<ResolveOut
       jsonMode: true,
     });
     const parsed = interpretLlmAnswer(type, res.raw, aiOptions);
-    const resolved = toResolved(type, parsed);
+    const resolved = toResolved(parsed);
     return {
       code: parsed.answer ? 1 : 0,
       msg: parsed.answer ? 'ok' : '模型未返回答案',

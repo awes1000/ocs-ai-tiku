@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { apiAuth, extractApiToken } from '../middleware/auth';
 import { logRequest, normalizeImages, resolve, resolveWithAiOnly, type ResolveOutput } from '../services/resolver';
 import { errMsg } from '../utils';
@@ -39,8 +39,9 @@ interface SearchParams {
   images: string[];
 }
 
-function params(req: any): SearchParams {
-  const src = req.method === 'GET' ? req.query : { ...req.query, ...(req.body || {}) };
+function params(req: Request): SearchParams {
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const src: Record<string, unknown> = req.method === 'GET' ? (req.query as Record<string, unknown>) : { ...req.query, ...body };
   const read = (v: unknown): string => {
     if (Array.isArray(v)) return String(v[0] ?? '');
     if (v == null) return '';
@@ -58,7 +59,7 @@ function params(req: any): SearchParams {
   };
 }
 
-async function handle(req: any, res: any, aiOnly: boolean): Promise<void> {
+async function handle(req: Request, res: Response, aiOnly: boolean): Promise<void> {
   const p = params(req);
   const userId = req.apiUser?.id ?? null;
   const key = userId ? `u${userId}` : `ip${req.ip}`;
@@ -139,9 +140,10 @@ async function handle(req: any, res: any, aiOnly: boolean): Promise<void> {
 /*   这里只对「未带 token 且未带题目」的探活请求回 200，真正的搜题请求         */
 /*   （带 title）仍然必须带有效 token。                                     */
 /* ------------------------------------------------------------------ */
-function isProbe(req: any): boolean {
+function isProbe(req: Request): boolean {
   if (extractApiToken(req)) return false;
-  const title = req.method === 'GET' ? req.query?.title : req.body?.title;
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const title = req.method === 'GET' ? req.query?.title : body.title;
   return !String(Array.isArray(title) ? title[0] : (title ?? '')).trim();
 }
 

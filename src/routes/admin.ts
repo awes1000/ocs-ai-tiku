@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { getDb, type ProviderRow, type QuestionRow, type UserRow } from '../db';
 import {
   clearSettingCache,
@@ -21,7 +21,7 @@ import {
 import { testConnection } from '../services/llm';
 import { normalizeTitle, normalizeType, splitOptions } from '../services/similarity';
 import { upsertQuestion } from '../services/resolver';
-import { getTemplate, defaultTemplate, getAllTemplates, ANSWER_SHAPES } from '../services/prompt';
+import { defaultTemplate, getAllTemplates, ANSWER_SHAPES } from '../services/prompt';
 import { resolve, resolveWithAiOnly, normalizeImages } from '../services/resolver';
 import { errMsg, hashPassword, nowSec, randomToken, verifyPassword } from '../utils';
 
@@ -29,11 +29,11 @@ const router = Router();
 
 /* ============================ 工具 ============================ */
 
-function bad(res: any, msg: string, status = 400): void {
+function bad(res: Response, msg: string, status = 400): void {
   res.status(status).json({ code: 0, msg });
 }
 
-function ok(res: any, data: unknown = {}): void {
+function ok(res: Response, data: unknown = {}): void {
   res.json({ code: 1, msg: 'ok', data });
 }
 
@@ -232,7 +232,7 @@ router.patch('/users/:id', requireAuth, requireAdmin, (req, res) => {
 
   if (sets.length === 0) return bad(res, '没有需要更新的字段');
   args.push(id);
-  db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id=?`).run(...(args as any[]));
+  db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id=?`).run(...args);
   const updated = db.prepare(`SELECT * FROM users WHERE id=?`).get(id) as UserRow;
   ok(res, { user: publicUser(updated) });
 });
@@ -278,10 +278,10 @@ router.get('/questions', requireAuth, requireAdmin, (req, res) => {
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const db = getDb();
-  const total = (db.prepare(`SELECT COUNT(*) AS c FROM questions ${clause}`).get(...(args as any[])) as { c: number }).c;
+  const total = (db.prepare(`SELECT COUNT(*) AS c FROM questions ${clause}`).get(...args) as { c: number }).c;
   const rows = db
     .prepare(`SELECT * FROM questions ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
-    .all(...(args as any[]), pageSize, (page - 1) * pageSize) as QuestionRow[];
+    .all(...args, pageSize, (page - 1) * pageSize) as QuestionRow[];
   ok(res, { total, page, page_size: pageSize, questions: rows });
 });
 
@@ -385,7 +385,7 @@ router.get('/questions/export', requireAuth, requireAdmin, (req, res) => {
 router.post('/questions/import', requireAuth, requireAdmin, (req, res) => {
   const payload = req.body?.data;
   const overwrite = Boolean(req.body?.overwrite);
-  let items: any[] = [];
+  let items: Record<string, unknown>[] = [];
 
   if (Array.isArray(payload)) items = payload;
   else if (payload && Array.isArray(payload.questions)) items = payload.questions;
@@ -433,7 +433,7 @@ router.post('/questions/import', requireAuth, requireAdmin, (req, res) => {
   ok(res, { imported, skipped, total: items.length });
 });
 
-function parseCsv(text: string): any[] {
+function parseCsv(text: string): Record<string, string>[] {
   const rows: string[][] = [];
   let field = '';
   let row: string[] = [];
@@ -508,14 +508,14 @@ router.get('/logs', requireAuth, requireAdmin, (req, res) => {
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const db = getDb();
   const total = (
-    db.prepare(`SELECT COUNT(*) AS c FROM requests r ${clause}`).get(...(args as any[])) as { c: number }
+    db.prepare(`SELECT COUNT(*) AS c FROM requests r ${clause}`).get(...args) as { c: number }
   ).c;
   const rows = db
     .prepare(
       `SELECT r.*, u.username FROM requests r LEFT JOIN users u ON u.id=r.user_id
        ${clause} ORDER BY r.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...(args as any[]), pageSize, (page - 1) * pageSize);
+    .all(...args, pageSize, (page - 1) * pageSize);
   ok(res, { total, page, page_size: pageSize, logs: rows });
 });
 
@@ -531,7 +531,7 @@ router.delete('/logs', requireAuth, requireAdmin, (req, res) => {
   ok(res, { deleted: info.changes });
 });
 
-router.get('/stats', requireAuth, requireAdmin, (req, res) => {
+router.get('/stats', requireAuth, requireAdmin, (_req, res) => {
   const db = getDb();
   const dayAgo = nowSec() - 86400;
   const total = (db.prepare(`SELECT COUNT(*) AS c FROM requests`).get() as { c: number }).c;
@@ -709,7 +709,8 @@ router.get('/providers', requireAuth, requireAdmin, (_req, res) => {
   ok(res, { providers: listProviders().map((p) => ppublic(p)) });
 });
 
-function providerPayload(body: any, existing?: ProviderRow) {
+function providerPayload(raw: unknown, existing?: ProviderRow) {
+  const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const base_url = String(body?.base_url ?? existing?.base_url ?? '').trim();
   const model = String(body?.model ?? existing?.model ?? '').trim();
   if (!base_url) throw new Error('请填写 base_url');
@@ -825,7 +826,7 @@ router.post('/providers/test', requireAuth, requireAdmin, async (req, res) => {
       }
     } else if (req.body?.base_url && req.body?.model) {
       const p = providerPayload(req.body);
-      config = rowToConfig({ ...(p as any), id: 0, created_at: 0, updated_at: 0 } as ProviderRow);
+      config = rowToConfig({ ...p, id: 0, created_at: 0, updated_at: 0 });
     } else {
       config = primaryAiConfig();
       if (!config) return bad(res, '尚未配置任何 AI 提供商');
@@ -948,25 +949,25 @@ router.get('/wizard', requireAuth, (req, res) => {
 
 /* ============================ 数据库备份 ============================ */
 
-function handleBackup(_req: any, res: any): void {
+function handleBackup(_req: Request, res: Response): void {
   const db = getDb();
   try {
     const tables = ['users', 'questions', 'requests', 'settings', 'providers'];
-    const dump: Record<string, unknown[]> = {};
-    for (const t of tables) dump[t] = db.prepare(`SELECT * FROM ${t}`).all();
+    const dump: Record<string, Record<string, unknown>[]> = {};
+    for (const t of tables) dump[t] = db.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[];
     if (Array.isArray(dump.users)) {
-      dump.users = (dump.users as any[]).map((u) => ({
+      dump.users = dump.users.map((u) => ({
         ...u,
         password_hash: '<redacted>',
         token: '<redacted>',
       }));
     }
     if (Array.isArray(dump.providers)) {
-      dump.providers = (dump.providers as any[]).map((p) => ({ ...p, api_key: '<redacted>' }));
+      dump.providers = dump.providers.map((p) => ({ ...p, api_key: '<redacted>' }));
     }
     if (Array.isArray(dump.settings)) {
-      dump.settings = (dump.settings as any[]).map((s) =>
-        isSensitiveSettingKey(String(s?.key ?? '')) && s?.value ? { ...s, value: '<redacted>' } : s,
+      dump.settings = dump.settings.map((s) =>
+        isSensitiveSettingKey(String(s.key ?? '')) && s.value ? { ...s, value: '<redacted>' } : s,
       );
     }
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/gu, '-');
