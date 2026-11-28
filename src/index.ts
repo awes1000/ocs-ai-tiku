@@ -23,6 +23,15 @@ if (trustProxyVal === 'true' || trustProxyVal === '1') {
 app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
+/** 访问日志 URL 脱敏：隐藏 query 中的敏感参数（如 token） */
+function redactLogUrl(rawUrl: string): string {
+  const qIdx = rawUrl.indexOf('?');
+  if (qIdx < 0) return rawUrl;
+  const base = rawUrl.slice(0, qIdx);
+  const query = rawUrl.slice(qIdx + 1).replace(/(^|&)(token|api_key|key|password)=([^&]*)/giu, '$1$2=***');
+  return `${base}?${query}`;
+}
+
 /** 简单访问日志 */
 app.use((req, res, next) => {
   const started = Date.now();
@@ -30,7 +39,7 @@ app.use((req, res, next) => {
     if (req.path.startsWith('/assets')) return;
     const ms = Date.now() - started;
     // eslint-disable-next-line no-console
-    console.log(`${new Date().toISOString()} ${req.method} ${req.originalUrl} ${res.statusCode} ${ms}ms`);
+    console.log(`${new Date().toISOString()} ${req.method} ${redactLogUrl(req.originalUrl)} ${res.statusCode} ${ms}ms`);
   });
   next();
 });

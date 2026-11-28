@@ -336,6 +336,17 @@ async function main() {
   check('普通用户禁止删除题库 → 403', userDelQ.status === 403);
   const userDebug = await call('/api/debug/solve', { method: 'POST', body: { title: '越权测试', use_cache: false } });
   check('普通用户禁止使用在线测试台 → 403', userDebug.status === 403, String(userDebug.status));
+  const userAiSearch = await call('/search/ai', {
+    method: 'POST',
+    body: { title: '越权直连AI', type: 'single', options: 'A.1\nB.2', token: newToken },
+  });
+  check('普通用户禁止调用 /search/ai → 403', userAiSearch.status === 403, String(userAiSearch.status));
+  const adminToken = login.json.data?.user?.token;
+  const adminAiSearch = await call('/search/ai', {
+    method: 'POST',
+    body: { title: '管理员直连AI', type: 'single', options: 'A.1\nB.2', token: adminToken },
+  });
+  check('管理员可调用 /search/ai', adminAiSearch.status === 200 && adminAiSearch.json.data?.hit === 'ai', JSON.stringify(adminAiSearch.json).slice(0, 150));
 
   /* ---- 普通用户自助接入：强制使用自身账号与服务地址 ---- */
   const userWz = await call('/api/wizard?token=fake_other_token&base_url=http://evil.example.com');
@@ -390,6 +401,15 @@ async function main() {
   check('登出', logout.json.code === 1);
   const afterLogout = await call('/api/auth/me');
   check('登出后会话失效', afterLogout.status === 401);
+
+  /* ---- 登录防爆破限流 ---- */
+  const bfUser = 'e2e_bf_' + Date.now().toString().slice(-5);
+  let lastBfStatus = 0;
+  for (let i = 0; i < 11; i++) {
+    const r = await call('/api/auth/login', { method: 'POST', body: { username: bfUser, password: 'wrong' } });
+    lastBfStatus = r.status;
+  }
+  check('登录连续失败触发限流 → 429', lastBfStatus === 429, String(lastBfStatus));
 
   console.log('\n============ WebGUI 端到端结果 ============');
   let failed = 0;

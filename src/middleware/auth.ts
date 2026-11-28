@@ -81,15 +81,22 @@ function parseCookies(header: string | undefined): Record<string, string> {
   return out;
 }
 
-export function setSessionCookie(res: Response, token: string, maxAgeSec = SESSION_TTL): void {
+export function setSessionCookie(
+  res: Response,
+  token: string,
+  opts: { maxAgeSec?: number; secure?: boolean } = {},
+): void {
+  const maxAgeSec = opts.maxAgeSec ?? SESSION_TTL;
+  const secureFlag = opts.secure ? '; Secure' : '';
   res.append(
     'Set-Cookie',
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`,
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secureFlag}; Max-Age=${maxAgeSec}`,
   );
 }
 
-export function clearSessionCookie(res: Response): void {
-  res.append('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+export function clearSessionCookie(res: Response, secure = false): void {
+  const secureFlag = secure ? '; Secure' : '';
+  res.append('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax${secureFlag}; Max-Age=0`);
 }
 
 export function createSession(userId: number, userAgent: string): string {

@@ -53,27 +53,79 @@ function publicUser(u: UserRow) {
 
 /* ============================ 认证 ============================ */
 
+/** 登录失败滑动窗口限流：防暴力破解（5 分钟内同 IP + 用户名最多失败 10 次） */
+const LOGIN_WINDOW_MS = 5 * 60_000;
+const LOGIN_MAX_FAILS = 10;
+const loginFailures = new Map<string, number[]>();
+
+function loginKey(req: { ip?: string }, username: string): string {
+  return `${req.ip || 'unknown'}:${username.toLowerCase()}`;
+}
+
+function isLoginRateLimited(key: string): boolean {
+  const now = Date.now();
+  if (loginFailures.size > 2000) {
+    for (const [k, ts] of loginFailures) {
+      const valid = ts.filter((t) => now - t < LOGIN_WINDOW_MS);
+      if (valid.length === 0) loginFailures.delete(k);
+      else loginFailures.set(k, valid);
+    }
+  }
+  const prev = loginFailures.get(key);
+  if (!prev) return false;
+  const valid = prev.filter((t) => now - t < LOGIN_WINDOW_MS);
+  if (valid.length === 0) {
+    loginFailures.delete(key);
+    return false;
+  }
+  loginFailures.set(key, valid);
+  return valid.length >= LOGIN_MAX_FAILS;
+}
+
+function recordLoginFailure(key: string): void {
+  const now = Date.now();
+  const prev = loginFailures.get(key) ?? [];
+  const valid = prev.filter((t) => now - t < LOGIN_WINDOW_MS);
+  valid.push(now);
+  loginFailures.set(key, valid);
+}
+
+function clearLoginFailures(key: string): void {
+  loginFailures.delete(key);
+}
+
+function isSensitiveSettingKey(key: string): boolean {
+  return /(api_key|secret|token|password)$/iu.test(key);
+}
+
 router.post('/auth/login', (req, res) => {
   const username = String(req.body?.username ?? '').trim();
   const password = String(req.body?.password ?? '');
   if (!username || !password) return bad(res, '请输入用户名和密码');
 
+  const key = loginKey(req, username);
+  if (isLoginRateLimited(key)) {
+    return bad(res, '登录失败次数过多，请 5 分钟后再试', 429);
+  }
+
   const db = getDb();
   const user = db.prepare(`SELECT * FROM users WHERE username=?`).get(username) as UserRow | undefined;
   if (!user || !verifyPassword(password, user.password_hash)) {
+    recordLoginFailure(key);
     return bad(res, '用户名或密码错误', 401);
   }
   if (user.status !== 'active') return bad(res, '账号已被停用', 403);
 
+  clearLoginFailures(key);
   const token = createSession(user.id, String(req.get('user-agent') ?? ''));
-  setSessionCookie(res, token);
+  setSessionCookie(res, token, { secure: req.secure });
   db.prepare(`UPDATE users SET last_login_at=? WHERE id=?`).run(nowSec(), user.id);
   ok(res, { user: publicUser(user) });
 });
 
 router.post('/auth/logout', requireAuth, (req, res) => {
   if (req.sessionToken) destroySession(req.sessionToken);
-  clearSessionCookie(res);
+  clearSessionCookie(res, req.secure);
   ok(res);
 });
 
@@ -570,11 +622,13 @@ router.get('/stats', requireAuth, requireAdmin, (req, res) => {
 
 /* ============================ 设置 ============================ */
 
-router.get('/settings', requireAuth, requireAdmin, (req, res) => {
+router.get('/settings', requireAuth, requireAdmin, (_req, res) => {
   const db = getDb();
   const rows = db.prepare(`SELECT key, value FROM settings`).all() as { key: string; value: string }[];
   const map: Record<string, string> = {};
-  for (const r of rows) map[r.key] = r.value;
+  for (const r of rows) {
+    map[r.key] = isSensitiveSettingKey(r.key) && r.value ? '<redacted>' : r.value;
+  }
   for (const [k, v] of Object.entries(DEFAULTS)) {
     if (map[k] === undefined) map[k] = String(v);
   }
@@ -909,6 +963,11 @@ function handleBackup(_req: any, res: any): void {
     }
     if (Array.isArray(dump.providers)) {
       dump.providers = (dump.providers as any[]).map((p) => ({ ...p, api_key: '<redacted>' }));
+    }
+    if (Array.isArray(dump.settings)) {
+      dump.settings = (dump.settings as any[]).map((s) =>
+        isSensitiveSettingKey(String(s?.key ?? '')) && s?.value ? { ...s, value: '<redacted>' } : s,
+      );
     }
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/gu, '-');
     res.setHeader('content-type', 'application/json; charset=utf-8');

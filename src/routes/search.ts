@@ -161,8 +161,12 @@ router.get('/search', apiAuth, (req, res) => void handle(req, res, false).catch(
 router.post('/search', apiAuth, (req, res) => void handle(req, res, false).catch((e) => res.status(500).json({ code: 0, msg: errMsg(e) })));
 
 /** 仅供管理员在 WebGUI 测试台使用（强制走 AI，不入缓存） */
-router.post('/search/ai', apiAuth, (req, res) =>
-  void handle(req, res, true).catch((e) => res.status(500).json({ code: 0, msg: errMsg(e) })),
-);
+router.post('/search/ai', apiAuth, (req, res) => {
+  if (req.apiUser?.role !== 'admin') {
+    res.status(403).json({ code: 0, msg: '需要管理员权限' });
+    return;
+  }
+  void handle(req, res, true).catch((e) => res.status(500).json({ code: 0, msg: errMsg(e) }));
+});
 
 export default router;
